@@ -37,7 +37,94 @@ pip install soynlp(tokenizer)
 - Training by chatbot_v4_train.py 
 - Predict the answer with question in deployment_v3.py
 ### We can get the answer with this function get_chatbot_instance
-<img width="988" alt="image" src="https://user-images.githubusercontent.com/74089524/168462294-87dfaee1-3404-4821-9f9b-ed510d5c1b41.png">
+```
+def get_chatbot_instance(model_name, output_dir, num_epoch):
+    ## Load pickle
+    with open(os.path.join(output_dir, "transformermodel_" + model_name + "_Q.pickle"),"rb") as fr:
+        Q = pickle.load(fr)
+        
+    with open(os.path.join(output_dir, "transformermodel_" + model_name + "_A.pickle"),"rb") as fr:
+        A = pickle.load(fr)
+        
+    with open(os.path.join(output_dir, "transformermodel_" + model_name + "_HYPE.pickle"),"rb") as fr:
+        [VOCAB_SIZE, text_embedding_vectors, NUM_LAYERS, D_FF, D_MODEL, NUM_HEADS, DROPOUT] = pickle.load(fr)
+    VOCAL_SIZE_ = VOCAB_SIZE
+    PAD_TOKEN, START_TOKEN, END_TOKEN, UNK_TOKEN = Q.vocab.stoi['<pad>'], Q.vocab.stoi['<SOS>'], Q.vocab.stoi['<EOS>'], Q.vocab.stoi['<unk>']
+    cuda_num = "cuda:0"
+    device = torch.device(cuda_num if torch.cuda.is_available() else "cpu")
+            
+    net_trained = transformer(text_embedding_vectors = text_embedding_vectors, vocab_size=VOCAB_SIZE, num_layers=NUM_LAYERS, d_ff=D_FF, d_model=D_MODEL, num_heads=NUM_HEADS, dropout=DROPOUT).to(device)
+    net_trained.load_state_dict(torch.load(os.path.join(output_dir, "transformermodel_" + model_name + "_model_"+str(num_epoch)+".pt")))
+    def stoi(vocab, token, max_len):
+      #
+      indices=[]
+      token.extend(['<pad>'] * (max_len - len(token)))
+      for string in token:
+        if string in vocab:
+          i = vocab.index(string)
+        else:
+          i = 0
+        indices.append(i)
+      return torch.LongTensor(indices).unsqueeze(0)
+    
+    def itos(vocab, indices):
+      text = []
+      for i in indices.cpu()[0]:
+        if i==1:
+          break
+        else:
+          if i not in [PAD_TOKEN, START_TOKEN, END_TOKEN]:
+              if i != UNK_TOKEN:
+                  text.append(vocab[i])
+              else:
+                  text.append('??')
+      return " ".join(text)
+    
+    
+    def evaluate(net_trained, input_sentence):
+        VOCAB_SIZE = VOCAL_SIZE_
+        device = torch.device(cuda_num if torch.cuda.is_available() else "cpu")
+        tokenizer = LTokenizer()
+        token = tokenizer(input_sentence)
+        input = stoi(Q.vocab.itos, token, VOCAB_SIZE).to(device)
+        output = torch.LongTensor(1, 1).fill_(START_TOKEN).to(device)
+        for i in range(VOCAB_SIZE):
+            predictions = net_trained(input, output)
+            predictions = predictions[:, -1:, :]
+                                
+            #                                      PAD, UNK, START 토큰 제외
+            predicted_id = torch.argmax(predictions[:,:,3:], axis=-1) + 3
+            if predicted_id == END_TOKEN:
+                predicted_id = predicted_id
+                break
+            output = torch.cat((output, predicted_id),-1)
+        return output
+    
+
+    
+    def predict(sentence):
+      out = evaluate(net_trained, sentence)
+      out_text = itos(Q.vocab.itos, out)
+      print('input = [{0}]'.format(sentence))
+      print('output = [{0}]'.format(out_text))
+      return out_text
+  
+    
+  
+    return predict
+```
+
+# Chatbot usage
+```
+# model loading
+model_name = "v3_preprocessed"
+output_dir = "./snapshot_v3_preprocessed_DModel256_batch64_vocab400_minfreq25_preprocessed2_data"
+num_epoch = 99
+predict_instance = get_chatbot_instance(model_name, output_dir, num_epoch)
+# predict the sanswer
+print(predict_instance("심심해"))
+```
+
 
 - We store using model_name, output_dir, num_epoch
 - token_analyzer.py analyze the vocabulary frequency
